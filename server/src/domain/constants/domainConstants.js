@@ -1,0 +1,61 @@
+export const SIGNAL_VALUES = Object.freeze({
+  RED: 'RED',
+  YELLOW: 'YELLOW',
+  GREEN: 'GREEN',
+});
+
+export const TRAFFIC_MODES = Object.freeze({
+  AUTOMATIC: 'AUTOMATIC',
+  MANUAL: 'MANUAL',
+  EMERGENCY: 'EMERGENCY',
+  DEGRADED: 'DEGRADED',
+});
+
+export const CONTROLLER_STATUSES = Object.freeze({
+  ONLINE: 'ONLINE',
+  OFFLINE: 'OFFLINE',
+  UNKNOWN: 'UNKNOWN',
+  DEGRADED: 'DEGRADED',
+});
+
+export const CONTROLLER_COMMAND_STATUSES = Object.freeze({
+  PENDING: 'PENDING',
+  PROCESSING: 'PROCESSING',
+  DISPATCHED: 'DISPATCHED',
+  ACKNOWLEDGED: 'ACKNOWLEDGED',
+  FAILED: 'FAILED',
+});
+
+export const CONTROLLER_OUTCOMES = Object.freeze({
+  ACK: 'ACK',
+  NACK: 'NACK',
+  OFFLINE: 'OFFLINE',
+  TIMEOUT: 'TIMEOUT',
+  STALE: 'STALE',
+});
+
+export const TRANSITION_STAGES = Object.freeze({
+  GREEN: 'GREEN',
+  YELLOW: 'YELLOW',
+  ALL_RED: 'ALL_RED',
+  TARGET_GREEN: 'TARGET_GREEN',
+});
+
+export const VEHICLE_EVENT_TYPES = Object.freeze({
+  ARRIVED: 'VEHICLE_ARRIVED',
+  CLEARED: 'VEHICLE_CLEARED',
+});
+
+export const DOMAIN_OPERATION_OUTCOMES = Object.freeze({
+  ACCEPTED: 'ACCEPTED',
+  REJECTED: 'REJECTED',
+  DUPLICATE: 'DUPLICATE',
+});
+
+export const DEFAULT_VEHICLE_TYPE_PRIORITIES = Object.freeze({
+  EMERGENCY: 100,
+  TRUCK: 70,
+  FORKLIFT: 50,
+  EMPLOYEE_VEHICLE: 20,
+});
+
