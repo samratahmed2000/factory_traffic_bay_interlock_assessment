@@ -469,6 +469,8 @@ Stores controller commands atomically with Junction state changes and provides r
 - `junctionId` must reference a configured junction.
 - `desiredState` must contain only signal values for the junction's configured directions.
 - `order` must be a positive integer.
+- `order` is allocated only by the application transaction from `junctions.outboxSequence`; callers cannot supply it. `junctions.outboxSequence` and Outbox creation commit together, and `(junctionId, order)` is unique.
+- `MAX_DELIVERY_ATTEMPTS` is a positive-integer configuration, default `3`. The claim count is the actual delivery attempt count. Confirmed-not-dispatched failures may retry only while `deliveryAttempts < MAX_DELIVERY_ATTEMPTS`; exhaustion transitions the command to terminal `FAILED` with an explicit retry-exhaustion reason and blocks later commands.
 - `deliveryAttempts` must be a non-negative integer.
 - `nextAttemptAt`, when present, must not precede `createdAt`.
 - `nextAttemptAt` is required for retriable `PENDING` commands and null for `PROCESSING`, `DISPATCHED`, `ACKNOWLEDGED`, and `FAILED`.
@@ -483,7 +485,7 @@ Stores controller commands atomically with Junction state changes and provides r
 - `DISPATCHED` requires a valid `ackDeadline` and null `nextAttemptAt`.
 - A valid ACK must match the pending `commandId` and report an actual signal state matching that command's `desiredState`. Never infer a physical signal change from dispatch, elapsed time, or a stage deadline.
 - `PENDING` with `nextAttemptAt` must not have an active lease.
-- `PROCESSING` must not remain active beyond `leaseExpiresAt`; expired leases are recovered to `PENDING` or handled as a bounded retry.
+- `PROCESSING` must not remain active beyond `leaseExpiresAt`. An expired `PROCESSING` lease is an uncertain execution outcome: it becomes terminal `FAILED/STALE`, preserves `failureEvidence`, blocks later commands, and requires reconciliation. It is never blindly returned to `PENDING` or retried.
 
 ### Indexes
 
@@ -507,7 +509,7 @@ Status semantics:
 
 Temporary and permanent failure handling:
 
-- A temporary dispatcher failure, expired processing lease, or controllable retryable delivery failure returns the command to `PENDING` with `nextAttemptAt`.
+- A confirmed-not-dispatched temporary dispatcher failure returns the command to `PENDING` with `nextAttemptAt` according to the bounded retry policy. An expired `PROCESSING` lease is uncertain and does not use this retry path.
 - Temporary OFFLINE may remain retryable only when the controller policy marks it temporary. Keep the command `PENDING`, set `nextAttemptAt`, and do not infer physical execution until a matching ACK confirms actual state.
 - Permanent OFFLINE, including a controller that remains offline beyond the configured limit, marks `FAILED` with `terminalOutcome: "OFFLINE"`, sets the Junction mode to `DEGRADED`, and applies the configured FAIL_SAFE response when required. It does not dispatch later commands.
 - Temporary NACK is handled by the bounded retry policy; permanent NACK marks `FAILED` with `terminalOutcome: "NACK"`, sets the Junction mode to `DEGRADED`, and applies the configured FAIL_SAFE response when required.
@@ -519,7 +521,7 @@ Temporary and permanent failure handling:
 After the bounded retry policy is exhausted, mark `FAILED` and require recovery before any later command is dispatched.
 - A `FAILED` command remains the earliest unreconciled command for that junction unless an explicit safe recovery action closes or supersedes it.
 - Later commands must not be dispatched while an earlier command is `PENDING`, `PROCESSING`, `DISPATCHED`, or remains `FAILED` and unacknowledged.
-- On restart, abandon expired `PROCESSING` leases and return eligible commands to `PENDING`.
+- - On restart, convert expired `PROCESSING` leases to terminal `FAILED/STALE`, preserve uncertainty evidence, and require reconciliation.
 - `FAILED` commands require explicit recovery or timeout reconciliation; they must not be retried beyond the configured limit.
 - ACK/NACK/OFFLINE and timeout reconciliation update the Outbox record and Junction state consistently.
 

@@ -383,7 +383,7 @@ Command status transitions are:
 
 ```text
 PENDING -> PROCESSING -> DISPATCHED
-PROCESSING -> PENDING (expired lease or safe retry)
+PROCESSING -> PENDING (confirmed-not-dispatched safe retry only)
 PENDING -> PENDING (temporary failure; persisted nextRetryAt)
 DISPATCHED -> ACKNOWLEDGED (valid matching ACK)
 DISPATCHED -> FAILED (ACK timeout, permanent NACK/OFFLINE, or terminal reconciliation)
@@ -392,13 +392,13 @@ PENDING/PROCESSING -> FAILED (retry exhaustion or other permanent terminal failu
 
 `PENDING` represents a new command or retryable command waiting for dispatch. Temporary transport or processing failures return it to `PENDING` with a persisted `nextRetryAt`; they must not leave ordinary retries in `FAILED`.
 
-`PROCESSING` represents a dispatcher lease. An expired lease may safely return the command to `PENDING`.
+`PROCESSING` represents a dispatcher lease. It is uncertain execution evidence, not confirmed dispatch failure. An expired `PROCESSING` lease must become terminal `FAILED/STALE`, preserve the uncertain evidence, block later commands, and require reconciliation; it must never be blindly returned to `PENDING`.
 
 `DISPATCHED` represents controller delivery awaiting a valid matching outcome/ACK. ACK timeout and reconciliation follow the controller failure policy.
 
 `ACKNOWLEDGED` requires a valid matching ACK confirming the actual signal state.
 
-`FAILED` is terminal pending explicit safe recovery or reconciliation. Permanent NACK, retry exhaustion, ACK timeout, permanent OFFLINE, or another terminal failure enters `FAILED` and blocks later commands for the same junction. Retries always reuse the stable command ID. The architecture does not claim exactly-once physical controller execution.
+`FAILED` is terminal pending explicit safe recovery or reconciliation. Permanent NACK, retry exhaustion, ACK timeout, permanent OFFLINE, uncertain expired leases, or another terminal failure enters `FAILED` and blocks later commands for the same junction. Retries always reuse the stable command ID and per-junction order. The configured/default maximum delivery attempt count is `MAX_DELIVERY_ATTEMPTS`, default `3`, validated as a positive integer. Only confirmed-not-dispatched failures may use bounded retries. The architecture does not claim exactly-once physical controller execution.
 
 ## 7. Error Handling Strategy
 
@@ -489,15 +489,15 @@ Recovery must never assume a physical signal state changed merely because a time
 The `Outbox Dispatcher` performs a separate startup recovery pass:
 
 1. inspect commands with `PENDING`, `PROCESSING`, `DISPATCHED`, or an expired retry status,
-2. return abandoned `PROCESSING` commands to `PENDING`,
+2. convert abandoned `PROCESSING` commands to terminal `FAILED/STALE` because execution is uncertain,
 3. preserve the original command ID and junction order,
-4. restore a bounded retry deadline in `PENDING` using `nextRetryAt`,
+4. restore a bounded retry deadline in `PENDING` using `nextRetryAt` only for confirmed-not-dispatched commands,
 5. resume dispatching only commands eligible for delivery,
 6. keep acknowledged commands as `ACKNOWLEDGED` and do not resend them,
 7. mark commands as `FAILED` only for permanent NACK/OFFLINE, retry exhaustion, or another terminal reconciliation result,
 8. keep `FAILED` commands blocking later commands until explicit safe recovery/reconciliation closes or supersedes them.
 
-If the process stops after an Outbox command is dispatched but before an acknowledgement is received, the dispatcher or recovery process leaves or returns the command to a pending/reconciliatory state. It must not duplicate the Junction and Outbox transaction.
+If the process stops after an Outbox command is dispatched but before an acknowledgement is received, or if a `PROCESSING` lease expires, the command is an uncertain execution outcome. It must become terminal `FAILED/STALE`, preserve uncertainty evidence, block later commands, and require reconciliation. It must not return blindly to `PENDING` or be retried.
 
 The Controller Adapter dispatch uses the Outbox command ID. A repeated delivery attempt is still represented by the same command ID and must be idempotent at the controller boundary.
 

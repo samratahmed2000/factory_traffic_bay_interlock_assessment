@@ -81,6 +81,7 @@ const junctionSchema = new Schema({
   manualOverrideDurationMs: { type: Number, required: true, default: 300000, min: 1, validate: Number.isInteger },
   controllerAckTimeoutMs: { type: Number, required: true, default: 5000, min: 1, validate: Number.isInteger },
   version: { type: Number, required: true, default: 0, min: 0, validate: Number.isInteger },
+  outboxSequence: { type: Number, required: true, default: 0, min: 0, validate: Number.isInteger },
 }, { timestamps: true });
 
 junctionSchema.path('directions').validate((directions) => {
@@ -143,6 +144,9 @@ function invalidateCrossField(document) {
 
   const transition = document.activeTransition;
   if (transition) {
+    if (!directions.some((direction) => direction.axis === transition.targetAxis)) {
+      document.invalidate('activeTransition.targetAxis', 'active transition targetAxis must exist in configured directions');
+    }
     const acknowledged = transition.stageAcknowledgedAt != null ||
       transition.stageAcknowledgedActualState != null;
     if (acknowledged && transition.stageAcknowledgedAt == null) {
@@ -169,15 +173,70 @@ function invalidateCrossField(document) {
         document.invalidate('activeTransition.stageDeadline', 'stageDeadline must equal ACK time plus minimum hold');
       }
     }
+    if (acknowledged && transition.stageAcknowledgedActualState) {
+      const ackKeys = [...transition.stageAcknowledgedActualState.keys()].sort();
+      const configuredKeys = [...uniqueDirectionKeys].sort();
+      if (ackKeys.length !== configuredKeys.length ||
+          ackKeys.some((key, index) => key !== configuredKeys[index])) {
+        document.invalidate('activeTransition.stageAcknowledgedActualState',
+          'ACK actual-state keys must exactly match configured direction keys');
+      }
+      const ackGreenAxes = new Set();
+      for (const [key, signal] of transition.stageAcknowledgedActualState) {
+        const direction = directions.find((item) => item.key === key);
+        if (signal === 'GREEN' && direction) ackGreenAxes.add(direction.axis);
+      }
+      if (ackGreenAxes.size > 1) {
+        document.invalidate('activeTransition.stageAcknowledgedActualState',
+          'ACK actual state cannot put multiple axes green');
+      }
+    }
   }
 
   const pending = document.pendingControllerCommand;
+  if (transition?.stageCommandId && !pending) {
+    document.invalidate('pendingControllerCommand',
+      'a bound active-transition stage requires its pending command snapshot');
+  }
   if (pending) {
     if (!pending.commandId || !pending.outboxId) {
       document.invalidate('pendingControllerCommand', 'pending command requires commandId and outboxId');
     }
     if (pending.status === 'ACKNOWLEDGED' || pending.status === 'FAILED') {
       document.invalidate('pendingControllerCommand.status', 'a pending command snapshot cannot be terminal');
+    }
+    if (transition) {
+      if (pending.transitionId !== transition.transitionId ||
+          pending.stage !== transition.stage ||
+          pending.commandId !== transition.stageCommandId) {
+        document.invalidate('pendingControllerCommand',
+          'pending command snapshot must match active transition metadata');
+      }
+      const pendingState = pending.desiredState;
+      const junctionDesired = document.desiredState;
+      const pendingKeys = pendingState instanceof Map
+        ? [...pendingState.keys()].sort()
+        : Object.keys(pendingState?.toObject?.() ?? pendingState ?? {}).sort();
+      const desiredKeys = junctionDesired instanceof Map
+        ? [...junctionDesired.keys()].sort()
+        : Object.keys(junctionDesired?.toObject?.() ?? junctionDesired ?? {}).sort();
+      if (pendingKeys.length !== desiredKeys.length ||
+          pendingKeys.some((key, index) => key !== desiredKeys[index]) ||
+          pendingKeys.some((key) => {
+            const pendingValue = pendingState instanceof Map
+              ? pendingState.get(key)
+              : pendingState?.[key];
+            const desiredValue = junctionDesired instanceof Map
+              ? junctionDesired.get(key)
+              : junctionDesired?.[key];
+            return pendingValue !== desiredValue;
+          })) {
+        document.invalidate('pendingControllerCommand.desiredState',
+          'pending command desired state must match the Junction desired state');
+      }
+    } else {
+      document.invalidate('pendingControllerCommand',
+        'pending command snapshot requires an active transition');
     }
   }
 }
@@ -192,16 +251,49 @@ junctionSchema.pre('validate', function validateCrossFields() {
 
 async function validateJunctionUpdate(next) {
   const query = this;
-  const existing = await query.model.findOne(query.getFilter()).lean();
-  if (!existing) return;
   const update = query.getUpdate();
-  const set = update?.$set ?? update ?? {};
-  const replacement = { ...existing, ...set };
-  const candidate = new this.model(replacement);
-  await candidate.validate();
+  if (!update) throw new Error('Junction query update is required');
+  if (Object.keys(update).some((operator) => !['$set', '$inc'].includes(operator))) {
+    throw new Error('Junction query updates support only $set and $inc');
+  }
+  if (Object.values(update).some((operation) => operation &&
+      Object.keys(operation).some((field) => field.includes('.')))) {
+    throw new Error('Only the enabled flag may be updated through Junction query operations');
+  }
+  if (update.$inc && Object.keys(update.$inc).some((field) =>
+    !['version', 'outboxSequence'].includes(field))) {
+    throw new Error('Only version and outboxSequence may be incremented through Junction query operations');
+  }
+  if (update.$inc && Object.keys(update.$inc).some((field) =>
+    update.$inc[field] !== 1)) {
+    throw new Error('Junction optimistic and Outbox sequence increments must be exactly one');
+  }
+  if (update.$set) {
+    const fields = Object.keys(update.$set);
+    const supported = new Set([
+      'enabled', 'desiredState', 'actualState', 'controllerStatus',
+      'activeTransition', 'pendingControllerCommand', 'mode', 'updatedAt',
+    ]);
+    if (fields.some((field) => !supported.has(field))) {
+      throw new Error(`Unsupported Junction state update field: ${fields.join(', ')}`);
+    }
+  }
+  if (update.$inc && Object.keys(update.$inc).length === 1 &&
+      update.$inc.outboxSequence === 1) {
+    const increments = Object.entries(update.$inc);
+    return;
+  }
+  if (update.$set && update.$inc && update.$inc.version === 1) return;
+  if (update.$set && Object.keys(update.$set).every((field) => field === 'enabled' || field === 'updatedAt')) {
+    return;
+  }
+  throw new Error('Unsupported Junction query update operation');
 }
 
-junctionSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], validateJunctionUpdate);
+junctionSchema.pre(['findOneAndUpdate', 'updateOne'], validateJunctionUpdate);
+junctionSchema.pre('updateMany', async function rejectUnsafeJunctionUpdateMany() {
+  throw new Error('updateMany is not allowed for critical Junction state');
+});
 
 junctionSchema.index({ enabled: 1 });
 junctionSchema.index({ mode: 1 });

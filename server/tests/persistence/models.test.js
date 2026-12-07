@@ -66,6 +66,49 @@ test('junction validates dynamic directions and queue counts', async () => {
   await assert.rejects(() => duplicateDirection.validate());
 });
 
+test('junction validates active transition target and command snapshot consistency', async () => {
+  const commandId = 'CMD-STAGE-1';
+  const transitionId = 'TRANSITION-1';
+  const activeTransition = {
+    transitionId,
+    stage: 'YELLOW',
+    targetAxis: 'EAST_WEST',
+    stageCommandId: commandId,
+    stageAcknowledgedAt: null,
+    stageAcknowledgedActualState: null,
+    minimumHoldDurationMs: 5000,
+    stageDeadline: null,
+  };
+  const pendingControllerCommand = {
+    commandId,
+    outboxId: new mongoose.Types.ObjectId(),
+    status: 'PENDING',
+    desiredState: new Map([['NORTH', 'YELLOW'], ['EAST', 'RED']]),
+    transitionId,
+    stage: 'YELLOW',
+    order: 1,
+  };
+  const valid = new Junction(junctionData({
+    desiredState: new Map([['NORTH', 'YELLOW'], ['EAST', 'RED']]),
+    activeTransition,
+    pendingControllerCommand,
+  }));
+  await valid.validate();
+
+  const wrongAxis = new Junction(junctionData({
+    activeTransition: { ...activeTransition, targetAxis: 'UNCONFIGURED' },
+    pendingControllerCommand,
+  }));
+  await assert.rejects(() => wrongAxis.validate());
+
+  const mismatchedCommand = new Junction(junctionData({
+    desiredState: new Map([['NORTH', 'YELLOW'], ['EAST', 'RED']]),
+    activeTransition,
+    pendingControllerCommand: { ...pendingControllerCommand, commandId: 'OTHER' },
+  }));
+  await assert.rejects(() => mismatchedCommand.validate());
+});
+
 test('junction, vehicle, event, outbox, and audit expose required unique indexes', () => {
   assert.ok(Junction.schema.indexes().some(([fields]) => fields.code === 1));
   assert.ok(Vehicle.schema.indexes().some(([fields]) => fields.externalVehicleId === 1));
@@ -147,6 +190,37 @@ test('outbox validates status-specific lease and acknowledgement fields', async 
   await assert.rejects(() => new OutboxCommand({
     ...base,
     status: 'FAILED',
+  }).validate());
+
+  await new OutboxCommand({
+    ...base,
+    status: 'PROCESSING',
+    workerId: 'worker-1',
+    claimedAt: new Date('2026-12-08T00:00:00.000Z'),
+    leaseExpiresAt: new Date('2026-12-08T00:00:30.000Z'),
+  }).validate();
+  await assert.rejects(() => new OutboxCommand({
+    ...base,
+    status: 'PROCESSING',
+    workerId: 'worker-1',
+  }).validate());
+
+  const acked = new OutboxCommand({
+    ...base,
+    status: 'ACKNOWLEDGED',
+    dispatchedAt: new Date('2026-12-08T00:00:00.000Z'),
+    acknowledgedAt: new Date('2026-12-08T00:00:01.000Z'),
+    acknowledgedActualState: new Map([['NORTH', 'RED'], ['EAST', 'GREEN']]),
+    terminalOutcome: 'ACK',
+  });
+  await acked.validate();
+  assert.equal(acked.status, 'ACKNOWLEDGED');
+  await assert.rejects(() => new OutboxCommand({
+    ...base,
+    status: 'ACKNOWLEDGED',
+    acknowledgedAt: new Date('2026-12-08T00:00:01.000Z'),
+    acknowledgedActualState: new Map([['NORTH', 'GREEN']]),
+    terminalOutcome: 'ACK',
   }).validate());
 });
 

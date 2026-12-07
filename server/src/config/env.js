@@ -9,6 +9,14 @@ function parseEnvironment(environment) {
   const portValue =
     environment.PORT === undefined ? "8000" : environment.PORT.trim();
   const nodeEnv = environment.NODE_ENV?.trim() || "development";
+  const maxDeliveryAttemptsValue =
+    environment.MAX_DELIVERY_ATTEMPTS === undefined
+      ? "3"
+      : environment.MAX_DELIVERY_ATTEMPTS.trim();
+  const maxDeliveryAttempts = Number(maxDeliveryAttemptsValue);
+  if (!Number.isInteger(maxDeliveryAttempts) || maxDeliveryAttempts < 1) {
+    errors.push("MAX_DELIVERY_ATTEMPTS must be a positive integer.");
+  }
 
   if (!mongoUri) {
     errors.push("MONGODB_URI is required.");
@@ -35,6 +43,7 @@ function parseEnvironment(environment) {
     MONGODB_URI: mongoUri,
     PORT: port,
     NODE_ENV: nodeEnv,
+    MAX_DELIVERY_ATTEMPTS: maxDeliveryAttempts,
   });
 }
 

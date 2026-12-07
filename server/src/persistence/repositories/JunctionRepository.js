@@ -31,6 +31,20 @@ export class JunctionRepository {
     ).lean();
   }
 
+  updateInTransaction(id, update, expectedVersion, session) {
+    if (!session?.inTransaction?.()) {
+      throw new Error('Junction state updates require an active MongoDB transaction');
+    }
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+      throw new TypeError('expectedVersion must be a non-negative integer');
+    }
+    return this.model.findOneAndUpdate(
+      { _id: id, version: expectedVersion },
+      update,
+      { returnDocument: 'after', runValidators: true, ...queryOptions(session) },
+    ).lean();
+  }
+
   enable(id, enabled, session) {
     return this.updateById(id, { $set: { enabled } }, null, session);
   }
