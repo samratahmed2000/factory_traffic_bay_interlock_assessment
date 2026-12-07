@@ -159,6 +159,16 @@ test('vehicle validates sequence and unique external identity fields', async () 
 test('traffic event accepts the required enums and rejects invalid status', async () => {
   const base = {
     eventId: 'event-1',
+    requestPayload: {
+      event_id: 'event-1',
+      vehicle_id: 'VEH-1',
+      vehicle_type: 'TRUCK',
+      sequence_no: 10,
+      timestamp: new Date().toISOString(),
+      junctionId: 'J-1',
+      direction: 'NORTH',
+      eventType: 'VEHICLE_ARRIVED',
+    },
     junctionId: new mongoose.Types.ObjectId(),
     vehicleId: new mongoose.Types.ObjectId(),
     externalVehicleId: 'VEH-1',

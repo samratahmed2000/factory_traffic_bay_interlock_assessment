@@ -93,6 +93,9 @@ export function validateDirectionsAndAxes(directions) {
     if (keys.has(direction.key)) {
       throw new InvalidJunctionConfigurationError(`Duplicate direction key: ${direction.key}`);
     }
+    if (direction.enabled != null && typeof direction.enabled !== 'boolean') {
+      throw new InvalidJunctionConfigurationError('Direction enabled must be a Boolean when provided.');
+    }
     keys.add(direction.key);
   }
   return true;
@@ -219,10 +222,15 @@ export function validateVehicleEventData(event, directions = null) {
   }
   if (directions !== null) {
     validateDirectionsAndAxes(directions);
-    if (!directions.some((direction) => direction.key === event.direction)) {
+    const configuredDirection = directions.find((direction) =>
+      direction.key === event.direction);
+    if (!configuredDirection) {
       throw new InvalidVehicleEventError(
         `Unknown direction for junction: ${event.direction}`,
       );
+    }
+    if (configuredDirection.enabled === false) {
+      throw new InvalidVehicleEventError(`Direction is disabled: ${event.direction}`);
     }
   }
   return true;

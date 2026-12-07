@@ -67,7 +67,7 @@ export function buildOutboxCommand({
   const normalizedJunctionId = identifier(junctionId, 'junctionId');
   const normalizedTransitionId = identifier(transitionId, 'transitionId');
   const normalizedCorrelationId = identifier(correlationId, 'correlationId');
-  if (!Number.isInteger(order) || order < 1) {
+  if (order != null && (!Number.isInteger(order) || order < 1)) {
     throw new OutboxCommandValidationError('order must be a positive integer.');
   }
   if (typeof targetAxis !== 'string' || !targetAxis.trim()) {
@@ -111,7 +111,7 @@ export function buildOutboxCommand({
     transitionId: normalizedTransitionId,
     stage,
     targetAxis,
-    order,
+    ...(order != null ? { order } : {}),
     correlationId: normalizedCorrelationId,
     status: 'PENDING',
     deliveryAttempts: 0,

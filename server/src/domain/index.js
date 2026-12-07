@@ -6,3 +6,4 @@ export * from './entities/domainEntities.js';
 export * from './validation/domainValidation.js';
 export * from './stateMachine/trafficStateMachine.js';
 export * from './scheduler/index.js';
+export * from './traffic/telemetryOperations.js';

@@ -31,7 +31,7 @@ Stores each dynamically configured junction and its complete operational state.
 | `name` | String | Yes | Operator-visible name |
 | `code` | String | Yes | Stable unique junction code |
 | `enabled` | Boolean | Yes | Whether the junction accepts events |
-| `directions` | Array of objects | Yes | Configured directions: `{ key, axis }` |
+| `directions` | Array of objects | Yes | Configured directions: `{ key, axis, enabled }`; `enabled` defaults to true |
 | `mode` | String enum | Yes | `AUTOMATIC`, `MANUAL`, `EMERGENCY`, or `DEGRADED` |
 | `queues` | Map/Embedded object | Yes | Vehicle queue data per direction, including `activeVehicleIds` |
 | `desiredState` | Object | Yes | Last requested signal state |
@@ -54,6 +54,8 @@ Stores each dynamically configured junction and its complete operational state.
 - `name` must be non-empty.
 - `directions` must contain at least one object.
 - each direction object must have a unique, non-empty `key` and a non-empty `axis`.
+- each direction's `enabled` flag must be Boolean; omitted values default to true.
+- telemetry targeting a configured but disabled direction is rejected and audited.
 - each `key` must be unique within the junction.
 - `axis` may be shared by multiple compatible directions.
 - direction objects must not contain conflicting axis assignments for the same key.
@@ -171,7 +173,7 @@ Stores vehicle identity and the current vehicle-to-type/direction association.
 | `vehicleTypeKey` | String | Yes | Data-driven vehicle type key |
 | `vehicleTypeRef` | ObjectId or null | No | Optional reference to the vehicle type configuration |
 | `prioritySnapshot` | Number | Yes | Priority captured when the vehicle became active |
-| `prioritySnapshotAt` | Date | Yes | Time used to establish the priority snapshot |
+| `prioritySnapshotAt` | Date | Yes | Event occurrence time when the vehicle became active at this priority |
 | `lastProcessedSequenceNo` | Number or null | No | Highest telemetry sequence successfully processed for this vehicle |
 | `priority` | Number | No | Optional compatibility/current configured priority |
 | `active` | Boolean | Yes | Whether the vehicle is in an active queue |
@@ -193,7 +195,8 @@ Stores vehicle identity and the current vehicle-to-type/direction association.
 - `prioritySnapshotAt` must be a valid date.
 - `lastProcessedSequenceNo`, when present, must be an integer. It is advanced only in the same transaction that successfully processes the corresponding event.
 - queue priority should use `prioritySnapshot` for a stable in-progress vehicle.
-- when a vehicle type configuration changes, existing queue behavior does not change until the vehicle record is re-snapshotted or the vehicle is cleared and re-arrived.
+- an inactive vehicle's snapshot is refreshed from the enabled vehicle type's current priority on its next accepted arrival; a vehicle already active in a queue retains its snapshot until cleared.
+- `prioritySnapshotAt` records the accepted arrival event timestamp. Each accepted arrival event also stores the priority snapshot used for that activation.
 - `currentDirection` must be a valid configured junction direction.
 
 ### Indexes
@@ -274,15 +277,20 @@ Stores telemetry ingestion records and provides event deduplication and sequence
 | `direction` | String | Yes | Traffic direction |
 | `sequenceNo` | Number | Yes | Sequence number |
 | `eventTimestamp` | Date | Yes | Event timestamp |
+| `requestPayload` | Object | Yes | Canonical immutable copy of the eight contract fields, used to detect event-ID payload conflicts |
+| `prioritySnapshot` | Number or null | No | Priority evidence used for the accepted arrival, if any |
 | `processedAt` | Date | No | Processing timestamp |
 | `status` | String enum | Yes | `PENDING`, `PROCESSED`, or `REJECTED` |
 | `rejectionReason` | String or null | No | Validation or safety rejection |
 | `processingVersion` | Number or null | No | Junction version committed by the event-processing transaction |
+| `processingResult` | Object or null | Conditional | Complete original accepted/rejected response; immutable after completion |
 
 ### Validation
 
 - `eventId` must be non-empty and globally unique.
 - An existing record with the same `eventId` must be returned as the duplicate result; never insert a second document with that ID.
+- A completed record must contain an immutable `processingResult`; replay of the same canonical payload returns that exact result without recalculation. Reuse of the event ID with a different payload returns an idempotency conflict and performs no business mutation.
+- `PENDING` records have no completed result. If one is encountered, return an unresolved-processing conflict rather than treating it as success.
 - `junctionId`, `vehicleId`, and `externalVehicleId` must consistently resolve to the same vehicle at the time of processing.
 - `externalVehicleId` is globally unique in `vehicles` and must match the vehicle record copied into `traffic_events`.
 - `vehicleId` must reference an existing or transactionally created `vehicles` record.
@@ -294,6 +302,7 @@ Stores telemetry ingestion records and provides event deduplication and sequence
 - `direction` must be a valid direction for the junction.
 - For a new event, compare `sequenceNo` with `vehicles.lastProcessedSequenceNo`; null means no event has yet been successfully processed. Process only a strictly greater sequence; sequence gaps are allowed. This cursor represents the highest successfully processed sequence for the vehicle.
 - A sequence lower than the last processed sequence is stale and must be recorded as `REJECTED` without changing the vehicle, queue, Junction, or controller state. An equal sequence with a different `eventId` is also `REJECTED` as a sequence conflict. Retries with the same `eventId` return the existing event result and are never processed twice.
+- `timestamp` is the event occurrence time and is used for arrival, queue-wait, and priority-snapshot timestamps. `processedAt` and audit timestamps use the processing clock. Future event timestamps are rejected; older timestamps remain valid and waiting duration is clamped at zero.
 - Apply sequence validation and the corresponding vehicle, queue, Junction, event, Outbox, and audit updates in the same transaction so concurrent events cannot move vehicle state backwards. On a transaction/write conflict, retry from a fresh read and re-check the sequence against the current vehicle cursor.
 - For a successfully processed event, `processingVersion` records the resulting Junction version committed by that transaction. A rejected event that does not change the Junction may leave `processingVersion` null.
 
@@ -319,10 +328,35 @@ Stores telemetry ingestion records and provides event deduplication and sequence
   "direction": "NORTH",
   "sequenceNo": 482,
   "eventTimestamp": "2026-12-07T17:31:00Z",
+  "requestPayload": {
+    "event_id": "evt-2026-12-07-001",
+    "vehicle_id": "FORKLIFT-17",
+    "vehicle_type": "FORKLIFT",
+    "sequence_no": 482,
+    "timestamp": "2026-12-07T17:31:00.000Z",
+    "junctionId": "JUNCTION-A",
+    "direction": "NORTH",
+    "eventType": "VEHICLE_ARRIVED"
+  },
+  "prioritySnapshot": 50,
   "processedAt": "2026-12-07T17:37:00Z",
   "status": "PROCESSED",
   "rejectionReason": null,
-  "processingVersion": 13
+  "processingVersion": 13,
+  "processingResult": {
+    "outcome": "ACCEPTED",
+    "eventId": "evt-2026-12-07-001",
+    "status": "PROCESSED",
+    "vehicleId": "FORKLIFT-17",
+    "junctionId": "JUNCTION-A",
+    "direction": "NORTH",
+    "eventType": "VEHICLE_ARRIVED",
+    "sequenceNo": 482,
+    "outboxCommandId": null,
+    "rejectionReason": null,
+    "prioritySnapshot": 50,
+    "schedulerDecision": null
+  }
 }
 ```
 

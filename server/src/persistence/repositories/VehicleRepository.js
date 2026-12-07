@@ -29,6 +29,23 @@ export class VehicleRepository {
       { returnDocument: 'after', runValidators: true, ...queryOptions(session) },
     ).lean();
   }
+
+  advanceSequenceIfHigher(externalVehicleId, sequenceNo, update, session) {
+    if (!Number.isInteger(sequenceNo) || sequenceNo < 1) {
+      throw new TypeError('sequenceNo must be a positive integer');
+    }
+    return this.model.findOneAndUpdate(
+      {
+        externalVehicleId,
+        $or: [
+          { lastProcessedSequenceNo: null },
+          { lastProcessedSequenceNo: { $lt: sequenceNo } },
+        ],
+      },
+      update,
+      { returnDocument: 'after', runValidators: true, timestamps: false, ...queryOptions(session) },
+    ).lean();
+  }
 }
 
 export default VehicleRepository;

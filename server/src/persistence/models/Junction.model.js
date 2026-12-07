@@ -41,6 +41,7 @@ const junctionSchema = new Schema({
   directions: [{
     key: { type: String, required: true, trim: true, minlength: 1 },
     axis: { type: String, required: true, trim: true, minlength: 1 },
+    enabled: { type: Boolean, required: true, default: true },
   }],
   mode: { type: String, required: true, enum: ['AUTOMATIC', 'MANUAL', 'EMERGENCY', 'DEGRADED'], default: 'AUTOMATIC' },
   queues: { type: Map, of: queueSchema, required: true },
@@ -273,6 +274,7 @@ async function validateJunctionUpdate(next) {
     const supported = new Set([
       'enabled', 'desiredState', 'actualState', 'controllerStatus',
       'activeTransition', 'pendingControllerCommand', 'mode', 'updatedAt',
+      'queues',
     ]);
     if (fields.some((field) => !supported.has(field))) {
       throw new Error(`Unsupported Junction state update field: ${fields.join(', ')}`);

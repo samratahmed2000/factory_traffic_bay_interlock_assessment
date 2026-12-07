@@ -84,10 +84,22 @@ export function getDirectionEligibility(junction, direction) {
   }
 
   const actualState = toObjectMap(junction.actualState);
+  const confirmedGreenDirections = (junction.directions || []).filter((configured) =>
+    actualState[configured.key] === SIGNAL_VALUES.GREEN);
+  if (confirmedGreenDirections.length > 1 &&
+      confirmedGreenDirections.every((configured) =>
+        configured.axis !== direction.axis)) {
+    return {
+      eligible: false,
+      reason: 'Direction conflicts with the confirmed GREEN axis.',
+    };
+  }
   for (const configured of junction.directions || []) {
-    // Disabled directions are not candidates, but a physically confirmed GREEN
-    // axis remains a conflict and must be considered.
+    // A confirmed GREEN direction that is disabled blocks candidate axes,
+    // because it cannot safely participate in a transition even though the
+    // actual signal state is known.
     if (actualState[configured.key] === SIGNAL_VALUES.GREEN &&
+        configured.enabled === false &&
         configured.axis !== direction.axis) {
       return {
         eligible: false,

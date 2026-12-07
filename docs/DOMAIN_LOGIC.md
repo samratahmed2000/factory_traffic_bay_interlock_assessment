@@ -224,6 +224,13 @@ If the earliest waiting time is missing:
 
 Waiting time must not continue increasing after clearance.
 
+Telemetry `timestamp` is the event occurrence time and is used for vehicle `arrivedAt`,
+priority snapshot time, and the first queue `waitStartedAt`. `processedAt` and audit
+timestamps use the application processing clock. A well-formed event timestamp later
+than the processing clock is rejected; this avoids future-dated events starting a
+negative or misleading wait interval. Older event timestamps remain valid and scheduler
+waiting duration is calculated from occurrence time, bounded below at zero.
+
 ## 9. Scheduling Formula
 
 The recommended formula is:
