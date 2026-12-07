@@ -4,3 +4,4 @@ export * from './utils/domainUtils.js';
 export * from './value-objects/SignalState.js';
 export * from './entities/domainEntities.js';
 export * from './validation/domainValidation.js';
+export * from './stateMachine/trafficStateMachine.js';

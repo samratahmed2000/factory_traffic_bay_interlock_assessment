@@ -29,17 +29,35 @@ function requirePositiveInteger(value, message, ErrorClass = InvalidDomainDataEr
   return true;
 }
 
-function parseValidTimestamp(value) {
+export function parseValidTimestamp(value) {
   if (value instanceof Date) {
     const milliseconds = value.getTime();
     return Number.isNaN(milliseconds) ? null : milliseconds;
   }
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(trimmed)) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(value);
+  if (!match) return null;
+
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText,
+    , zone, , zoneHourText, zoneMinuteText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+  const second = Number(secondText);
+  const zoneHour = zoneHourText == null ? 0 : Number(zoneHourText);
+  const zoneMinute = zoneMinuteText == null ? 0 : Number(zoneMinuteText);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [
+    31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+  ][month - 1];
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth ||
+      hour > 23 || minute > 59 || second > 59 ||
+      (zone !== 'Z' && (zoneHour > 23 || zoneMinute > 59))) {
     return null;
   }
-  const milliseconds = Date.parse(trimmed);
+  const milliseconds = Date.parse(value);
   return Number.isNaN(milliseconds) ? null : milliseconds;
 }
 
@@ -244,8 +262,10 @@ export function validateTransitionData(transition, directions = null) {
   }
   requireTrimmedString(transition.transitionId, 'transitionId must be non-empty.',
     InvalidTransitionOperationError);
-  requireTrimmedString(transition.stageCommandId, 'stageCommandId must be non-empty.',
-    InvalidTransitionOperationError);
+  if (transition.stageCommandId != null) {
+    requireTrimmedString(transition.stageCommandId, 'stageCommandId must be non-empty.',
+      InvalidTransitionOperationError);
+  }
   requireTrimmedString(transition.targetAxis, 'targetAxis must be non-empty.',
     InvalidTransitionOperationError);
   if (!['YELLOW', 'ALL_RED', 'TARGET_GREEN'].includes(transition.stage)) {
@@ -267,6 +287,11 @@ export function validateTransitionData(transition, directions = null) {
   if (acknowledged && (acknowledgedAt == null || acknowledgedState == null)) {
     throw new InvalidTransitionOperationError(
       'stageAcknowledgedAt and stageAcknowledgedActualState must be set together.',
+    );
+  }
+  if (acknowledged && transition.stageCommandId == null) {
+    throw new InvalidTransitionOperationError(
+      'Acknowledged stages require the matching stageCommandId.',
     );
   }
   if (acknowledged) {
@@ -308,7 +333,8 @@ export function validateTransitionData(transition, directions = null) {
   if (transition.expectedDesiredState != null) {
     try {
       validateSignalState(transition.expectedDesiredState, directions);
-      if (!signalStatesEqual(transition.expectedDesiredState, acknowledgedState)) {
+      if (acknowledged &&
+          !signalStatesEqual(transition.expectedDesiredState, acknowledgedState)) {
         throw new InvalidTransitionOperationError(
           'Acknowledged actual state does not match the expected stage desired state.',
         );
